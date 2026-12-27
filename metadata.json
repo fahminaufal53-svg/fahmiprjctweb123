@@ -1,0 +1,6 @@
+{
+  "name": "NusaFiber Bisnis — Portal Katalog Internet & Kalkulator Estimasi Paket",
+  "description": "Portal katalog produk internet bisnis, kalkulator estimasi bandwidth interaktif, formulir pengajuan berlangganan Quality Control, panel Admin QC berbasis cloud, dan tab Riset Pasar ISP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

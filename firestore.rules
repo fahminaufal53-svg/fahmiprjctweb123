@@ -1,0 +1,298 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'fahminaufal53@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Synced verbatim with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'companyName',
+          'picName',
+          'whatsappNumber',
+          'installationAddress',
+          'requestType',
+          'selectedPackage',
+          'status',
+          'adminNotes',
+          'referenceCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyName',
+          'picName',
+          'whatsappNumber',
+          'installationAddress',
+          'requestType',
+          'selectedPackage',
+          'estimatedMbps',
+          'deviceCount',
+          'activityProfile',
+          'status',
+          'adminNotes',
+          'referenceCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.companyName is string
+        && data.companyName.size() >= 2
+        && data.companyName.size() <= 120
+        && data.picName is string
+        && data.picName.size() >= 2
+        && data.picName.size() <= 100
+        && data.whatsappNumber is string
+        && data.whatsappNumber.size() >= 9
+        && data.whatsappNumber.size() <= 20
+        && data.whatsappNumber.matches('^[+0-9][0-9\\s-]{7,19}$')
+        && data.installationAddress is string
+        && data.installationAddress.size() >= 10
+        && data.installationAddress.size() <= 400
+        && data.requestType in ['Pasang Baru', 'Upgrade Paket']
+        && data.selectedPackage in [
+          'ASTINet — Dedicated 1:1',
+          'ASTINet Fit — Dedicated 1:2',
+          'ASTINet Lite — Dedicated 1:4',
+          'Paket Bisnis Hemat',
+          'Paket Bisnis Pro',
+          'Paket Dedicated 1:1'
+        ]
+        && data.status in [
+          'Menunggu QC',
+          'Terverifikasi',
+          'Dijadwalkan',
+          'Ditolak'
+        ]
+        && data.adminNotes is string
+        && data.adminNotes.size() <= 500
+        && data.referenceCode is string
+        && data.referenceCode.size() >= 6
+        && data.referenceCode.size() <= 24
+        && data.referenceCode.matches('^NFB-[A-Z0-9-]+$')
+        && (!('estimatedMbps' in data)
+          || (data.estimatedMbps is int && data.estimatedMbps >= 1 && data.estimatedMbps <= 100000))
+        && (!('deviceCount' in data)
+          || (data.deviceCount is int && data.deviceCount >= 1 && data.deviceCount <= 10000))
+        && (!('activityProfile' in data)
+          || (data.activityProfile is string && data.activityProfile.size() <= 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResearchReport(data) {
+      return data.keys().hasAll([
+          'topic',
+          'interactionId',
+          'summaryMarkdown',
+          'citations',
+          'modelUsed',
+          'createdByUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'topic',
+          'interactionId',
+          'summaryMarkdown',
+          'citations',
+          'modelUsed',
+          'createdByUid',
+          'createdAt'
+        ])
+        && data.topic is string
+        && data.topic.size() >= 5
+        && data.topic.size() <= 200
+        && data.interactionId is string
+        && data.interactionId.size() >= 1
+        && data.interactionId.size() <= 128
+        && data.summaryMarkdown is string
+        && data.summaryMarkdown.size() >= 10
+        && data.summaryMarkdown.size() <= 30000
+        && data.citations is list
+        && data.citations.size() <= 20
+        && (data.citations.size() == 0 || data.citations[0] is map)
+        && data.modelUsed is string
+        && data.modelUsed.size() >= 1
+        && data.modelUsed.size() <= 80
+        && data.createdByUid is string
+        && data.createdByUid.size() >= 1
+        && data.createdByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'email', 'updatedAt'])
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 150
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'grantedAt'])
+        && data.keys().hasOnly(['email', 'grantedAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 150
+        && data.grantedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /submissions/{submissionId} — Public Create, Admin-Only PII Read/Manage
+    // -------------------------------------------------------------------------
+    match /submissions/{submissionId} {
+      allow create: if isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().status == 'Menunggu QC'
+        && incoming().adminNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow get: if isValidId(submissionId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow update: if isValidId(submissionId)
+        && isAdmin()
+        && isValidSubmission(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'companyName',
+            'picName',
+            'whatsappNumber',
+            'installationAddress',
+            'requestType',
+            'selectedPackage',
+            'status',
+            'adminNotes',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /research_reports/{reportId} — Owner / Admin Scoped Market Research Archive
+    // -------------------------------------------------------------------------
+    match /research_reports/{reportId} {
+      allow create: if isVerified()
+        && isValidId(reportId)
+        && isValidResearchReport(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow get: if isValidId(reportId)
+        && isVerified()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerified()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+
+      allow update: if isValidId(reportId)
+        && isVerified()
+        && isValidResearchReport(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['topic'])
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+
+      allow delete: if isValidId(reportId)
+        && isVerified()
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Owner/Admin Profile (No Client-Writable Role Fields)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().email == existing().email
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{adminId} — Trusted Admin Registry
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().grantedAt == request.time;
+
+      allow update: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().grantedAt == existing().grantedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}
